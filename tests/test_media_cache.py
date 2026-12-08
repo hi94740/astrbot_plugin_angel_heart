@@ -323,8 +323,8 @@ class TestCacheDeduplicationAcrossChats:
 class TestCacheCleanupIntegration:
     """验证 ConversationLedger 清理插件自有缓存"""
 
-    def test_ledger_init_cleans_stale_media_cache(self, tmp_path):
-        """启动新账本时清空上一运行期遗留的 media_cache"""
+    def test_ledger_preserves_media_cache_on_restart(self, tmp_path):
+        """重启后保留可能仍被 AstrBot 历史引用的缓存"""
         stale_dir = tmp_path / "media_cache" / "chat_1"
         stale_dir.mkdir(parents=True)
         stale_file = stale_dir / "stale.webp"
@@ -338,7 +338,7 @@ class TestCacheCleanupIntegration:
         })()
         lg = ConversationLedger(config, tmp_path)
         try:
-            assert not stale_file.exists()
+            assert stale_file.exists()
         finally:
             lg.close()
 
@@ -601,12 +601,19 @@ def test_image_budget_never_evicts_referenced_or_newly_written_files(tmp_path):
     chat = "chat"
     cache = ImageCache(tmp_path, image_grace_seconds=86400, image_soft_limit_bytes=1)
     try:
-        unused = cache.get_cached_path(chat, asyncio.run(cache.put(chat, _make_test_image())))
-        used = cache.get_cached_path(chat, asyncio.run(cache.put(chat, _make_diagonal_image())))
-        assert unused != used
+        import os
+
+        unused = cache.get_cached_path(chat, "unused")
+        used = cache.get_cached_path(chat, "used")
+        unused.parent.mkdir(parents=True)
+        unused.write_bytes(b"old")
+        used.write_bytes(b"referenced")
         snapshot = time.time_ns()
+        for path in (unused, used):
+            os.utime(path, ns=(snapshot - 1000000000,) * 2)
         new = cache.get_cached_path(chat, "test-new")
         new.write_bytes(b"new")
+        os.utime(new, ns=(snapshot + 1000000000,) * 2)
         # Ensure the newly written file is newer than the captured reference set.
         cache._delete_unreferenced(chat, {cache.normalize_managed_path(used)}, snapshot_ns=snapshot)
         assert not unused.exists()
