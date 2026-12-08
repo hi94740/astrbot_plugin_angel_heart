@@ -1924,20 +1924,7 @@ class FrontDesk:
             stat = os.stat(path)
         except OSError:
             return False
-        return stat.st_size > 0
-
-    def _summarize_context_message(self, msg: Dict, limit: int = 120) -> str:
-        """截取消息文本片段，用于日志追溯失效图片的来源。"""
-        content = msg.get("content")
-        if isinstance(content, str):
-            return content[:limit]
-        if isinstance(content, list):
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "text":
-                    text = item.get("text") or ""
-                    if text:
-                        return text[:limit]
-        return "<无文本>"
+        return os.path.isfile(path) and stat.st_size > 0
 
     def _strip_invalid_context_images(
         self, chat_id: str, contexts: List[Dict]
@@ -1946,7 +1933,7 @@ class FrontDesk:
 
         Provider 对无法解析成 base64 的图片块会原样透传，只接受 base64 /
         http(s) 的上游会因此直接 400。这里在请求发出前把引用已失效的块摘掉，
-        并记录引用、原始来源与来源消息摘要，便于追溯文件是被谁清掉的。
+        保留原消息文字，不记录路径、URL 或群聊原文。
         """
         if not contexts:
             return contexts
@@ -1969,12 +1956,6 @@ class FrontDesk:
                         continue
 
                     removed_count += 1
-                    logger.warning(
-                        f"AngelHeart[{chat_id}]: 图片引用已失效，已从上下文剔除。"
-                        f"引用={ref or '<空>'} "
-                        f"原始来源={str(item.get('source_url', ''))[:120]} "
-                        f"来源消息={self._summarize_context_message(msg)}"
-                    )
                     continue
                 kept.append(item)
 

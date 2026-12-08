@@ -490,3 +490,33 @@ def test_whitelist_rejected_chat_marks_not_rewritten():
     asyncio.run(plugin.delegate_prompt_rewriting(event, SimpleNamespace()))
 
     assert event.get_extra("angelheart_prompt_rewritten") is False
+
+
+def test_no_rewrite_still_filters_preexisting_image_history(tmp_path):
+    import asyncio
+
+    from astrbot_plugin_angel_heart.main import AngelHeartPlugin
+
+    plugin = AngelHeartPlugin.__new__(AngelHeartPlugin)
+    plugin._runtime_tasks = SimpleNamespace(run=lambda _event, fn, **_kw: fn())
+    plugin.config_manager = SimpleNamespace(
+        whitelist_enabled=False, group_chat_enhancement=True
+    )
+    fd, _ = _front_desk()
+    fd.rewrite_prompt_for_llm = AsyncMock()
+    plugin.front_desk = fd
+    event = _event("m1")
+    event.get_messages = lambda: []
+    present = tmp_path / "good.webp"
+    present.write_bytes(b"fixture")
+    valid = {"type": "image_url", "image_url": {"url": str(present)}}
+    dead = {"type": "image_url", "image_url": {"url": str(tmp_path / "gone.webp")}}
+    new_quote_image = {"type": "image_url", "image_url": {"url": "https://example.test/quote.png"}}
+    original = [{"role": "user", "content": [{"type": "text", "text": "hello"}, dead, valid]}]
+    req = SimpleNamespace(contexts=original, system_prompt="", extra_user_content_parts=[new_quote_image])
+
+    asyncio.run(plugin.delegate_prompt_rewriting(event, req))
+
+    assert req.contexts[0]["content"] == [original[0]["content"][0], valid]
+    assert dead in original[0]["content"]
+    assert req.extra_user_content_parts == [new_quote_image]

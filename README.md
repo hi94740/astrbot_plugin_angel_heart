@@ -151,3 +151,14 @@
 - 感谢 [AstrBot](https://github.com/Soulter/AstrBot) 提供的平台
 - 三款内置字体来自[霞鹜字体系列](https://github.com/lxgw)：[新晰黑](https://github.com/lxgw/LxgwNeoXiHei)、[新致宋](https://github.com/lxgw/LxgwNeoZhiSong) 遵循 IPA Font License 1.0，[文楷](https://github.com/lxgw/LxgwWenKai) 遵循 SIL OFL 1.1
 - 感谢所有贡献者和用户的支持
+
+### 历史图片缓存保留
+
+本分支默认在某张缓存图片首次不再被天使之心账本引用时，给它 24 小时宽限期。
+插件重载不会清空图片；待回收时间随缓存一同保留。清理在该会话下次整理时进行，
+不是精确到秒的定时任务。单会话图片缓存软上限默认 64 MiB，超出时可以提前淘汰
+最早失去引用的图片；不驱逐仍在使用的图片，因此实际用量可能暂时高于软上限。
+设置在 AstrBot 的插件配置「历史图片保留」中，与上下文 token 预算和 AstrBot 临时目录设置无关。
+
+发送给模型前会跳过已失效的历史图片块，保留消息文字和其他图片。
+新的 QQ 原生回复仍由 OneBot 尝试取回原图；取不到而用户明确请求看图时，请用户重发。

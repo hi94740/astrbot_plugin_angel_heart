@@ -266,6 +266,20 @@ class AngelHeartPlugin(Star):
             req,
             allow_quote_target=not self._is_upstream_command_event(event),
         )
+        # A text-only turn can reuse AstrBot's stored history when AngelHeart
+        # did not rebuild it. Apply the same guard at the common exit.
+        if isinstance(req.contexts, list) and all(isinstance(msg, dict) for msg in req.contexts):
+            req.contexts = await asyncio.to_thread(
+                self.front_desk._strip_invalid_context_images, chat_id, req.contexts
+            )
+        get_messages = getattr(event, "get_messages", None)
+        if callable(get_messages) and any(
+            isinstance(part, Reply) for part in (get_messages() or [])
+        ):
+            req.system_prompt = (req.system_prompt or "") + (
+                "\n如果用户明确请你看引用的图片，而本轮没有拿到可读的图片，"
+                "请说明引用图未能读取并请用户重发，不要根据旧描述冒充本轮看到了图。"
+            )
 
     @register_on_agent_done()
     @track_runtime_handler
