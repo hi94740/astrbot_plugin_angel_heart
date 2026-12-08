@@ -52,9 +52,15 @@ class ConversationLedger:
         # 图片缓存管理器（插件自有目录，不依赖上游临时文件）
         from .image_cache import ImageCache
 
-        self.image_cache = ImageCache(data_dir)
-        # 会话账本是内存态，重启后无法可靠关联旧媒体引用，启动时清空运行期缓存。
-        self.image_cache.clean_all()
+        grace = getattr(config_manager, "image_cache_grace_seconds", 0)
+        limit = getattr(config_manager, "image_cache_soft_limit_mib", 0)
+        self.image_cache = ImageCache(
+            data_dir,
+            image_grace_seconds=grace if type(grace) is int else 0,
+            image_soft_limit_bytes=(limit if type(limit) is int else 0) * 1024 * 1024,
+        )
+        # AstrBot may still replay persistent history after our ledger restarts.
+        # Do not delete usable images merely because the plugin was reloaded.
 
         # 总消息数量上限（跨会话保险丝；单会话条数由上下文整理/token 限制收口）
         self.TOTAL_MESSAGE_LIMIT = 100000
@@ -948,8 +954,9 @@ class ConversationLedger:
             self._pending_cleanup.add(chat_id)
             logger.debug(f"AngelHeart[{chat_id}]: 会话调度中，媒体缓存清理延后")
             return
+        snapshot_ns = time.time_ns()
         self.image_cache.schedule_cleanup(
-            chat_id, self._collect_referenced_cache_paths(chat_id)
+            chat_id, self._collect_referenced_cache_paths(chat_id), snapshot_ns=snapshot_ns
         )
         self._pending_cleanup.discard(chat_id)
 

@@ -13,9 +13,11 @@ ImageCache - 插件自有媒体缓存
 import asyncio
 import io
 import hashlib
+import json
 import os
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
@@ -33,8 +35,10 @@ class ImageCache:
     MAX_TEXT_FILE_BYTES = 100 * 1024
     SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, image_grace_seconds: int = 0, image_soft_limit_bytes: int = 0):
         self._root = root / "media_cache"
+        self._image_grace_seconds = max(0, image_grace_seconds)
+        self._image_soft_limit_bytes = max(0, image_soft_limit_bytes)
         # 路径归属判定按文件高频调用，根路径只归一一次，避免逐文件 resolve
         self._root_abs = os.path.abspath(str(self._root))
         self._root_key = os.path.normcase(self._root_abs)
@@ -44,7 +48,7 @@ class ImageCache:
             max_workers=1, thread_name_prefix="angel-media"
         )
         self._cleanup_lock = threading.Lock()
-        self._cleanup_targets: dict[str, set[str]] = {}
+        self._cleanup_targets: dict[str, tuple[set[str], int]] = {}
         self._cleanup_jobs: set[str] = set()
         self._closed = False
 
@@ -265,14 +269,14 @@ class ImageCache:
 
     # ── 清理 ──────────────────────────────────────
 
-    def schedule_cleanup(self, chat_id: str, referenced: set[str]) -> None:
+    def schedule_cleanup(self, chat_id: str, referenced: set[str], *, snapshot_ns: int | None = None) -> None:
         """登记要删的未引用文件，删除在执行域串行执行，调用方立即返回。
 
         同一会话已有排队任务时只更新待删集合，不重复入队；任务运行期间
         再次登记会被下一轮消费，不会丢。
         """
         with self._cleanup_lock:
-            self._cleanup_targets[chat_id] = set(referenced)
+            self._cleanup_targets[chat_id] = (set(referenced), snapshot_ns if snapshot_ns is not None else time.time_ns())
             if self._closed or chat_id in self._cleanup_jobs:
                 return
             self._cleanup_jobs.add(chat_id)
@@ -288,20 +292,83 @@ class ImageCache:
         """执行域内循环消费该会话的待删集合。"""
         while True:
             with self._cleanup_lock:
-                referenced = self._cleanup_targets.pop(chat_id, None)
-                if referenced is None:
+                target = self._cleanup_targets.pop(chat_id, None)
+                if target is None:
                     self._cleanup_jobs.discard(chat_id)
                     return
             try:
-                self._delete_unreferenced(chat_id, referenced)
+                self._delete_unreferenced(chat_id, target[0], snapshot_ns=target[1])
             except Exception as e:
                 logger.warning(f"AngelHeart: 清理会话 {chat_id} 媒体缓存失败: {e}")
 
-    def _delete_unreferenced(self, chat_id: str, referenced: set[str]) -> None:
-        for path in self.iter_managed_files(chat_id):
+    def _delete_unreferenced(
+        self, chat_id: str, referenced: set[str], *, snapshot_ns: int | None = None
+    ) -> None:
+        now = time.time()
+        directory = self._chat_dir(chat_id) if chat_id else self._root
+        # A global sweep must enforce the budget per conversation, not let one
+        # busy group consume another group's allowance.
+        if not chat_id:
+            if directory.is_dir():
+                for child in directory.iterdir():
+                    if child.is_dir() and not child.is_symlink():
+                        self._sweep_directory(child, referenced, now, snapshot_ns)
+            return
+        self._sweep_directory(directory, referenced, now, snapshot_ns)
+
+    def _sweep_directory(self, directory: Path, referenced: set[str], now: float, snapshot_ns):
+        if not directory.is_dir() or directory.is_symlink():
+            return
+        state_path = directory / ".unreferenced-images.json"
+        state_tmp = directory / ".unreferenced-images.tmp"
+        previous = {}
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                previous = loaded
+        except (OSError, ValueError):
+            pass
+        pending = {}
+        candidates = []
+        total = 0
+        for path in directory.rglob("*"):
+            if path in (state_path, state_tmp) or path.is_symlink() or not path.is_file():
+                continue
             key = self.normalize_managed_path(path)
-            if key and key not in referenced:
-                self._unlink_managed(path)
+            if not key:
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            is_image = path.parent == directory and path.suffix == ".webp"
+            if is_image:
+                total += stat.st_size
+            # Do not remove files written after the caller captured its references.
+            if key in referenced or (snapshot_ns is not None and stat.st_mtime_ns >= snapshot_ns):
+                continue
+            if not is_image or self._image_grace_seconds == 0:
+                if self._unlink_managed(path) and is_image:
+                    total -= stat.st_size
+                continue
+            old = previous.get(path.name)
+            since = old if type(old) in (int, float) and 0 < old <= now else now
+            if now - since >= self._image_grace_seconds and self._unlink_managed(path):
+                total -= stat.st_size
+                continue
+            pending[path.name] = since
+            candidates.append((since, path.name, path, stat.st_size))
+
+        if self._image_soft_limit_bytes:
+            for _, name, path, size in sorted(candidates):
+                if total <= self._image_soft_limit_bytes:
+                    break
+                if self._unlink_managed(path):
+                    total -= size
+                    pending.pop(name, None)
+        if pending != previous:
+            state_tmp.write_text(json.dumps(pending, separators=(",", ":")), encoding="utf-8")
+            state_tmp.replace(state_path)
 
     def shutdown(self, wait: bool = True) -> None:
         """关闭执行域。wait=True 时等已提交任务做完，不丢删除任务。"""

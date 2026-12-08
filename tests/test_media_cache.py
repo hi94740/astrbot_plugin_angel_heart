@@ -569,3 +569,48 @@ class TestMediaExecutionDomain:
         assert not path.exists(), "关停前提交的删除任务应执行完"
         # 关闭后再登记不应抛异常
         cache.schedule_cleanup("chat_x", set())
+
+
+def test_image_grace_survives_reopen_and_expires(tmp_path, monkeypatch):
+    from core import image_cache as cache_module
+
+    now = [100_000.0]
+    monkeypatch.setattr(cache_module.time, "time", lambda: now[0])
+    chat = "chat"
+    first = ImageCache(tmp_path, image_grace_seconds=86400)
+    try:
+        tag = asyncio.run(first.put(chat, _make_test_image()))
+        path = first.get_cached_path(chat, tag)
+        first._delete_unreferenced(chat, set())
+        assert path.is_file()
+    finally:
+        first.shutdown()
+    reopened = ImageCache(tmp_path, image_grace_seconds=86400)
+    try:
+        now[0] += 86399
+        reopened._delete_unreferenced(chat, set())
+        assert path.is_file()
+        now[0] += 1
+        reopened._delete_unreferenced(chat, set())
+        assert not path.exists()
+    finally:
+        reopened.shutdown()
+
+
+def test_image_budget_never_evicts_referenced_or_newly_written_files(tmp_path):
+    chat = "chat"
+    cache = ImageCache(tmp_path, image_grace_seconds=86400, image_soft_limit_bytes=1)
+    try:
+        unused = cache.get_cached_path(chat, asyncio.run(cache.put(chat, _make_test_image())))
+        used = cache.get_cached_path(chat, asyncio.run(cache.put(chat, _make_diagonal_image())))
+        assert unused != used
+        snapshot = time.time_ns()
+        new = cache.get_cached_path(chat, "test-new")
+        new.write_bytes(b"new")
+        # Ensure the newly written file is newer than the captured reference set.
+        cache._delete_unreferenced(chat, {cache.normalize_managed_path(used)}, snapshot_ns=snapshot)
+        assert not unused.exists()
+        assert used.is_file()
+        assert new.is_file()
+    finally:
+        cache.shutdown()

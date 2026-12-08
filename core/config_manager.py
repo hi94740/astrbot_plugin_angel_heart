@@ -355,6 +355,16 @@ class ConfigManager:
         )
 
     @property
+    def image_cache_grace_seconds(self) -> int:
+        value = self._get_grouped("media_retention", "image_grace_seconds", 86400)
+        return min(max(value, 0), 604800) if type(value) is int else 86400
+
+    @property
+    def image_cache_soft_limit_mib(self) -> int:
+        value = self._get_grouped("media_retention", "image_soft_limit_mib", 64)
+        return min(max(value, 1), 1024) if type(value) is int else 64
+
+    @property
     def context_content_retain_tokens(self) -> int:
         # 新 key: content_retain_tokens; 旧 key: context_content_retain_tokens
         grp = self._config.get("context_compression")
