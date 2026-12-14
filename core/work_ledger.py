@@ -135,13 +135,14 @@ class WorkLedger:
         status: str = "done",
         result_summary: str = "",
         assistant_visible: bool = True,
+        only_if_running: bool = False,
     ) -> Optional[WorkItem]:
         chat_id = str(chat_id or "")
         work_id = str(work_id or "")
         with self._lock:
             bucket = self._items.get(chat_id) or {}
             item = bucket.get(work_id)
-            if not item:
+            if not item or (only_if_running and item.status != "running"):
                 return None
             item.status = status if status in ("done", "failed", "running") else "done"
             item.result_summary = (result_summary or "").strip()

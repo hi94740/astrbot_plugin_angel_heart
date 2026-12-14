@@ -4,7 +4,7 @@ desc: "群聊拟人接话：离场/在场两态控制，只在被点名时进场
 short_desc: "被点名才说话的群聊AI"
 version: 2.6.6
 author: kawayiYokami
-repo: https://github.com/kawayiYokami/astrbot_plugin_angel_heart
+repo: https://github.com/hi94740/astrbot_plugin_angel_heart
 social_link: https://github.com/kawayiYokami
 category: AI 增强
 tags:

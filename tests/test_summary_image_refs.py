@@ -27,6 +27,7 @@ class DummyConfig(ConfigManager):
                     "content_retain_tokens": 4000,
                     "forgetting_timeout": 0,
                 },
+                "media_retention": {"image_grace_seconds": 0},
                 "timing": {},
                 "wake_interaction": {},
                 "leave_reply": {},

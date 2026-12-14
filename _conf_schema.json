@@ -304,6 +304,25 @@
     }
   },
 
+  "media_retention": {
+    "type": "object",
+    "description": "[媒体缓存] 历史图片保留",
+    "items": {
+      "image_grace_seconds": {
+        "type": "int",
+        "description": "无人引用图片的回收宽限期（秒）",
+        "hint": "首次发现图片不再被引用后开始计时；默认 24 小时。0 立即回收，最长 7 天。",
+        "default": 86400
+      },
+      "image_soft_limit_mib": {
+        "type": "int",
+        "description": "单会话图片缓存软上限（MiB）",
+        "hint": "超限时优先清除最早失去引用的图片；不删除当前账本仍在使用的图片。",
+        "default": 64
+      }
+    }
+  },
+
   "context_compression": {
     "type": "object",
     "description": "[上下文压缩] 渐进式压缩参数",

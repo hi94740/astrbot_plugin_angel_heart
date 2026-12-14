@@ -103,7 +103,7 @@ def test_non_list_content_is_passed_through():
     assert out == contexts
 
 
-def test_dropped_image_logs_ref_source_and_origin(tmp_path):
+def test_dropped_image_log_omits_media_and_message_details(tmp_path):
     fd = _front_desk()
     missing = tmp_path / "gone.webp"
 
@@ -125,6 +125,7 @@ def test_dropped_image_logs_ref_source_and_origin(tmp_path):
         fd._strip_invalid_context_images("chat", contexts)
 
     logged = " | ".join(str(call.args[0]) for call in warn.call_args_list)
-    assert "gone.webp" in logged
-    assert "http://example.com/origin.png" in logged
-    assert "红豆" in logged
+    assert "gone.webp" not in logged
+    assert "http://example.com/origin.png" not in logged
+    assert "红豆" not in logged
+    assert "剔除 1 个失效图片块" in logged

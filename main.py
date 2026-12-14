@@ -266,6 +266,20 @@ class AngelHeartPlugin(Star):
             req,
             allow_quote_target=not self._is_upstream_command_event(event),
         )
+        # A text-only turn can reuse AstrBot's stored history when AngelHeart
+        # did not rebuild it. Apply the same guard at the common exit.
+        if isinstance(req.contexts, list) and all(isinstance(msg, dict) for msg in req.contexts):
+            req.contexts = await asyncio.to_thread(
+                self.front_desk._strip_invalid_context_images, chat_id, req.contexts
+            )
+        get_messages = getattr(event, "get_messages", None)
+        if callable(get_messages) and any(
+            isinstance(part, Reply) for part in (get_messages() or [])
+        ):
+            req.system_prompt = (req.system_prompt or "") + (
+                "\n如果用户明确请你看引用的图片，而本轮没有拿到可读的图片，"
+                "请说明引用图未能读取并请用户重发，不要根据旧描述冒充本轮看到了图。"
+            )
 
     @register_on_agent_done()
     @track_runtime_handler
@@ -602,6 +616,7 @@ class AngelHeartPlugin(Star):
         """
         chat_id = event.unified_msg_origin
         try:
+            self._finish_sent_onebot_stream_work(event, chat_id)
             if self._is_upstream_command_event(event):
                 logger.debug(
                     f"AngelHeart[{chat_id}]: 检测到是上游指令事件，跳过 Markdown 清洗。"
@@ -945,6 +960,34 @@ class AngelHeartPlugin(Star):
             except Exception:
                 pass
         # 旧单槽门锁已退役；发送后只做状态/工作账本/兜底收口，调度只认双防抖
+
+    def _finish_sent_onebot_stream_work(
+        self, event: AstrMessageEvent, chat_id: str
+    ) -> None:
+        """v4.30.3 流式响应跳过 after_message_sent（AstrBot #9740）。
+
+        原生 Agent 在平台流式发送返回后才进入 STREAMING_FINISH。
+        这里只结束当前事件的账本，不改消息、不重跑发送后的其他钩子。
+        """
+        result = event.get_result()
+        if (
+            getattr(getattr(result, "result_content_type", None), "name", None)
+            != "STREAMING_FINISH"
+            or not getattr(event, "_has_send_oper", False)
+            or not self._has_sendable_content(getattr(result, "chain", None))
+            or event.get_platform_name() != "aiocqhttp"
+        ):
+            return
+        work_id = event.get_extra("angelheart_work_id", "")
+        if not work_id:
+            return
+        self.angel_context.work_ledger.complete_work(
+            chat_id,
+            work_id,
+            status="done",
+            result_summary="流式回复已发送",
+            only_if_running=True,
+        )
 
     async def _finish_secretary_dispatch(
         self,
